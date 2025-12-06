@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>幸運班級抽籤系統</title>
+    <!-- 引入 Tailwind CSS 進行快速樣式設計 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&display=swap" rel="stylesheet">
+    <!-- 引入 FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f0fdf4; /* 淺綠色背景 */
+        }
+
+        /* 滾動動畫效果 */
+        .rolling {
+            animation: pulse-scale 0.1s infinite alternate;
+            color: #d97706; /* 滾動時的顏色 */
+        }
+
+        @keyframes pulse-scale {
+            0% { transform: scale(1); }
+            100% { transform: scale(1.1); }
+        }
+
+        /* 選中後的彈跳效果 */
+        .winner-anim {
+            animation: bounce-in 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) both;
+            color: #16a34a; /* 勝者顏色 */
+            text-shadow: 2px 2px 0px #dcfce7;
+        }
+
+        @keyframes bounce-in {
+            0% { opacity: 0; transform: scale(0.3); }
+            50% { opacity: 1; transform: scale(1.05); }
+            70% { transform: scale(0.9); }
+            100% { transform: scale(1); }
+        }
+
+        /* 格子樣式 */
+        .student-card {
+            transition: all 0.3s ease;
+        }
+        .student-card.picked {
+            background-color: #d1d5db;
+            color: #6b7280;
+            transform: scale(0.95);
+            box-shadow: inset 0 2px 4px 0 rgba(0, 0, 0, 0.06);
+        }
+        .student-card.active-winner {
+            background-color: #22c55e;
+            color: white;
+            transform: scale(1.1);
+            box-shadow: 0 10px 15px -3px rgba(34, 197, 94, 0.5);
+            z-index: 10;
+            border-color: #15803d;
+        }
+
+        /* Canvas 覆蓋層 (用於五彩紙屑) */
+        #confetti-canvas {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 50;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center py-8 px-4">
+
+    <canvas id="confetti-canvas"></canvas>
+
+    <!-- 主容器 -->
+    <main class="w-full max-w-4xl bg-white rounded-3xl shadow-2xl overflow-hidden border border-green-100">
+        
+        <!-- 頂部標題與設定區 -->
+        <header class="bg-gradient-to-r from-green-600 to-teal-600 p-6 text-white shadow-md">
+            <div class="flex justify-between items-center flex-wrap gap-4">
+                <h1 class="text-3xl font-bold flex items-center gap-2">
+                    <i class="fa-solid fa-graduation-cap"></i> 班級抽籤系統
+                </h1>
+                
+                <div class="flex gap-2">
+                    <button onclick="toggleSettings()" class="bg-white/20 hover:bg-white/30 text-white px-4 py-2 rounded-lg transition backdrop-blur-sm">
+                        <i class="fa-solid fa-gear"></i> 設定名單
+                    </button>
+                    <button onclick="resetSystem()" class="bg-red-500/80 hover:bg-red-500 text-white px-4 py-2 rounded-lg transition shadow-sm">
+                        <i class="fa-solid fa-rotate-right"></i> 重置
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <!-- 設定面板 (預設隱藏) -->
+        <div id="settingsPanel" class="hidden bg-gray-50 p-6 border-b border-gray-200 animate-fade-in">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                    <label class="block text-gray-700 font-bold mb-2">模式選擇</label>
+                    <div class="flex gap-4 mb-4">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="radio" name="mode" value="numbers" checked onchange="handleModeChange()" class="w-4 h-4 text-green-600">
+                            <span>純數字模式 (1 ~ N)</span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="radio" name="mode" value="names" onchange="handleModeChange()" class="w-4 h-4 text-green-600">
+                            <span>自定義姓名模式</span>
+                        </label>
+                    </div>
+
+                    <div id="numberInputArea">
+                        <label class="block text-gray-700 font-bold mb-2">班級人數</label>
+                        <input type="number" id="totalCount" value="40" min="1" max="100" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 outline-none">
+                    </div>
+
+                    <div id="nameInputArea" class="hidden">
+                        <label class="block text-gray-700 font-bold mb-2">輸入名單 (一行一個姓名)</label>
+                        <textarea id="customNames" rows="5" class="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 outline-none" placeholder="王小明&#10;李大華&#10;張美麗"></textarea>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-gray-700 font-bold mb-2">抽籤規則</label>
+                    <label class="flex items-center gap-2 cursor-pointer mb-2">
+                        <input type="checkbox" id="allowRepeat" class="w-5 h-5 text-green-600 rounded focus:ring-green-500">
+                        <span class="text-gray-800">允許重複抽中 (不排除已中獎者)</span>
+                    </label>
+                    <p class="text-sm text-gray-500 mt-2">
+                        <i class="fa-solid fa-circle-info"></i> 修改設定後請按下「更新並重置」按鈕。
+                    </p>
+                    <button onclick="applySettings()" class="mt-4 w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg shadow transition">
+                        更新並重置
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 主要顯示區 -->
+        <div class="p-8 flex flex-col items-center justify-center bg-gray-50 min-h-[300px]">
+            <!-- 顯示結果的框框 -->
+            <div class="relative mb-8">
+                <div id="displayResult" class="text-8xl md:text-9xl font-bold text-gray-300 tracking-wider select-none transition-all duration-100">
+                    ?
+                </div>
+                <div class="absolute -bottom-4 left-0 w-full text-center text-gray-400 font-medium" id="statusText">
+                    準備開始
+                </div>
+            </div>
+
+            <!-- 控制按鈕 -->
+            <button id="drawBtn" onclick="startDraw()" class="group relative px-8 py-4 bg-gradient-to-b from-green-500 to-green-600 text-white text-2xl font-bold rounded-full shadow-[0_10px_20px_rgba(22,163,74,0.4)] hover:shadow-[0_15px_30px_rgba(22,163,74,0.6)] hover:-translate-y-1 active:translate-y-1 active:shadow-none transition-all duration-150 w-64 overflow-hidden">
+                <span class="relative z-10"><i class="fa-solid fa-play mr-2"></i> 開始抽籤</span>
+                <div class="absolute inset-0 h-full w-full bg-gradient-to-b from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"></div>
+            </button>
+        </div>
+
+        <!-- 學生列表網格 -->
+        <div class="bg-white p-6 border-t border-gray-100">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-lg font-bold text-gray-700">班級名單狀態</h3>
+                <span id="progressText" class="text-sm bg-gray-100 px-3 py-1 rounded-full text-gray-600">
+                    剩餘: 40 / 40
+                </span>
+            </div>
+            
+            <div id="studentGrid" class="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-3">
+                <!-- JS 會在這裡生成格子 -->
+            </div>
+        </div>
+    </main>
+
+    <footer class="mt-8 text-gray-500 text-sm">
+        &copy; 班級抽籤系統
+    </footer>
+
+    <script>
+        // --- 變數初始化 ---
+        let students = []; // 儲存所有學生物件 {id, name, picked}
+        let isAnimating = false;
+        let animationInterval = null;
+        let currentMode = 'numbers'; // 'numbers' or 'names'
+
+        // --- 初始化頁面 ---
+        window.onload = function() {
+            initSystem();
+        };
+
+        function initSystem() {
+            // 讀取設定
+            const total = parseInt(document.getElementById('totalCount').value) || 40;
+            const customNamesText = document.getElementById('customNames').value.trim();
+            
+            students = [];
+
+            if (currentMode === 'names' && customNamesText) {
+                const lines = customNamesText.split('\n').filter(line => line.trim() !== '');
+                lines.forEach((name, index) => {
+                    students.push({ id: index + 1, name: name.trim(), picked: false });
+                });
+            } else {
+                // 數字模式
+                for (let i = 1; i <= total; i++) {
+                    students.push({ id: i, name: i.toString(), picked: false });
+                }
+            }
+
+            renderGrid();
+            resetDisplay();
+            updateProgress();
+        }
+
+        // --- 渲染網格 ---
+        function renderGrid() {
+            const grid = document.getElementById('studentGrid');
+            grid.innerHTML = '';
+
+            students.forEach(student => {
+                const div = document.createElement('div');
+                div.className = `student-card h-12 flex items-center justify-center rounded-lg font-bold text-lg border-2 border-gray-100 bg-white text-gray-600 cursor-default select-none ${student.picked ? 'picked' : ''}`;
+                div.id = `student-${student.id}`;
+                div.innerText = student.name;
+                
+                // 名字太長縮小字體
+                if (student.name.length > 3) {
+                    div.classList.add('text-sm');
+                }
+                
+                grid.appendChild(div);
+            });
+        }
+
+        // --- 抽籤邏輯 ---
+        function startDraw() {
+            if (isAnimating) return; // 防止重複點擊
+
+            const allowRepeat = document.getElementById('allowRepeat').checked;
+            
+            // 過濾出候選人
+            const candidates = allowRepeat ? students : students.filter(s => !s.picked);
+
+            if (candidates.length === 0) {
+                alert("所有人都在這了！沒有剩餘的候選人。請按「重置」重新開始。");
+                return;
+            }
+
+            isAnimating = true;
+            const display = document.getElementById('displayResult');
+            const btn = document.getElementById('drawBtn');
+            const status = document.getElementById('statusText');
+
+            // UI 狀態更新
+            display.classList.remove('winner-anim');
+            display.classList.add('rolling');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> 抽選中...';
+            status.innerText = "緊張時刻...";
+            
+            // 移除舊的 active 樣式
+            document.querySelectorAll('.active-winner').forEach(el => el.classList.remove('active-winner'));
+
+            // 開始滾動動畫
+            let counter = 0;
+            // 速度曲線控制
+            let speed = 50; 
+            
+            // 預先決定贏家 (為了確保最後停止時是正確的候選人)
+            const winnerIndex = Math.floor(Math.random() * candidates.length);
+            const winner = candidates[winnerIndex];
+
+            // 滾動效果
+            const roll = () => {
+                // 隨機顯示任意學生 (視覺效果)
+                const randomShow = students[Math.floor(Math.random() * students.length)];
+                display.innerText = randomShow.name;
+
+                counter++;
+                
+                // 隨著時間增加，變慢
+                if (counter > 20) speed += 10;
+                if (counter > 30) speed += 20;
+
+                if (counter < 40) {
+                    animationInterval = setTimeout(roll, speed);
+                } else {
+                    // 停止動畫，顯示結果
+                    finalizeDraw(winner);
+                }
+            };
+
+            roll();
+        }
+
+        function finalizeDraw(winner) {
+            isAnimating = false;
+            const display = document.getElementById('displayResult');
+            const btn = document.getElementById('drawBtn');
+            const status = document.getElementById('statusText');
+            const allowRepeat = document.getElementById('allowRepeat').checked;
+
+            // 顯示最終結果
+            display.innerText = winner.name;
+            display.classList.remove('rolling');
+            display.classList.add('winner-anim'); // 播放彈跳動畫
+            status.innerText = "恭喜中獎！";
+
+            // 按鈕恢復
+            btn.disabled = false;
+            btn.innerHTML = '<span class="relative z-10"><i class="fa-solid fa-play mr-2"></i> 繼續抽籤</span>';
+
+            // 標記為已選中
+            if (!allowRepeat) {
+                // 找到原始陣列中的該學生並標記
+                const target = students.find(s => s.id === winner.id);
+                if(target) target.picked = true;
+            }
+
+            // 更新網格視覺
+            const card = document.getElementById(`student-${winner.id}`);
+            if (card) {
+                card.classList.add('active-winner'); // 當前中獎者高亮
+                if (!allowRepeat) {
+                    setTimeout(() => {
+                        card.classList.add('picked'); // 變灰
+                    }, 1500);
+                }
+            }
+
+            updateProgress();
+            fireConfetti(); // 發射彩帶
+        }
+
+        // --- 輔助功能 ---
+        function updateProgress() {
+            const allowRepeat = document.getElementById('allowRepeat').checked;
+            const pickedCount = students.filter(s => s.picked).length;
+            const total = students.length;
+            const remaining = total - pickedCount;
+            
+            const text = document.getElementById('progressText');
+            if (allowRepeat) {
+                text.innerText = `總人數: ${total} (允許重複)`;
+            } else {
+                text.innerText = `剩餘: ${remaining} / ${total}`;
+            }
+        }
+
+        function resetDisplay() {
+            const display = document.getElementById('displayResult');
+            const status = document.getElementById('statusText');
+            display.innerText = "?";
+            display.classList.remove('winner-anim', 'rolling');
+            status.innerText = "準備開始";
+        }
+
+        function toggleSettings() {
+            const panel = document.getElementById('settingsPanel');
+            panel.classList.toggle('hidden');
+        }
+
+        function handleModeChange() {
+            const modes = document.getElementsByName('mode');
+            let selected;
+            for(let m of modes) {
+                if(m.checked) selected = m.value;
+            }
+            currentMode = selected;
+
+            const numArea = document.getElementById('numberInputArea');
+            const nameArea = document.getElementById('nameInputArea');
+
+            if (selected === 'numbers') {
+                numArea.classList.remove('hidden');
+                nameArea.classList.add('hidden');
+            } else {
+                numArea.classList.add('hidden');
+                nameArea.classList.remove('hidden');
+            }
+        }
+
+        function applySettings() {
+            if(confirm("確定要套用新設定並重置目前進度嗎？")) {
+                initSystem();
+                toggleSettings(); // 關閉面板
+            }
+        }
+
+        function resetSystem() {
+            if(confirm("確定要清空所有抽籤紀錄嗎？")) {
+                students.forEach(s => s.picked = false);
+                renderGrid();
+                resetDisplay();
+                updateProgress();
+                // 移除所有 active 樣式
+                document.querySelectorAll('.active-winner').forEach(el => el.classList.remove('active-winner'));
+            }
+        }
+
+        // --- Canvas 五彩紙屑特效 (Confetti) ---
+        // 簡單的自製 Confetti 腳本，無需外部庫
+        const canvas = document.getElementById("confetti-canvas");
+        const ctx = canvas.getContext("2d");
+        let confettiParticles = [];
+
+        window.addEventListener('resize', resizeCanvas);
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        resizeCanvas();
+
+        function fireConfetti() {
+            confettiParticles = [];
+            const colors = ['#ef4444', '#3b82f6', '#22c55e', '#eab308', '#a855f7'];
+            
+            // 產生 100 個粒子
+            for (let i = 0; i < 150; i++) {
+                confettiParticles.push({
+                    x: window.innerWidth / 2,
+                    y: window.innerHeight / 2 + 100, // 從中間偏下發射
+                    w: Math.random() * 10 + 5,
+                    h: Math.random() * 5 + 5,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    speedX: Math.random() * 20 - 10,
+                    speedY: Math.random() * -20 - 5,
+                    gravity: 0.5,
+                    rotation: Math.random() * 360,
+                    rotationSpeed: Math.random() * 10 - 5
+                });
+            }
+            requestAnimationFrame(renderConfetti);
+        }
+
+        function renderConfetti() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            if (confettiParticles.length === 0) return;
+
+            confettiParticles.forEach((p, index) => {
+                p.x += p.speedX;
+                p.y += p.speedY;
+                p.speedY += p.gravity;
+                p.rotation += p.rotationSpeed;
+                
+                // 空氣阻力
+                p.speedX *= 0.95;
+
+                ctx.save();
+                ctx.translate(p.x, p.y);
+                ctx.rotate(p.rotation * Math.PI / 180);
+                ctx.fillStyle = p.color;
+                ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+                ctx.restore();
+
+                // 移除超出螢幕的粒子
+                if (p.y > canvas.height) {
+                    confettiParticles.splice(index, 1);
+                }
+            });
+
+            if (confettiParticles.length > 0) {
+                requestAnimationFrame(renderConfetti);
+            }
+        }
+    </script>
+</body>
+</html>
